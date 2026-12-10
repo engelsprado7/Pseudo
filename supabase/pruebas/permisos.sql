@@ -202,6 +202,32 @@ select pruebas.cuenta('select * from salas where not bloquear_pegado', 1,
 select pruebas.cuenta('delete from actividad returning 1', 1, 'el docente puede limpiar el registro');
 
 -- ------------------------------------------------------------------
+-- Cuentas de clase
+-- ------------------------------------------------------------------
+
+-- Las escribe la Edge Function con la clave secreta, que se saltea RLS: acá,
+-- el dueño de la base.
+reset role;
+insert into cuentas_de_clase (id, usuario, creada_por)
+values (:'alumno', 'alumno.prueba', :'docente');
+set role authenticated;
+
+set request.jwt.claim.sub = :'docente';
+select pruebas.cuenta('select * from cuentas_de_clase', 1, 'el docente ve las cuentas que creó');
+
+set request.jwt.claim.sub = :'alumno';
+select pruebas.cuenta('select * from cuentas_de_clase', 0, 'un alumno no ve la lista de cuentas');
+select pruebas.falla(format(
+  'insert into cuentas_de_clase (id, usuario, creada_por) values (%L, ''otro'', %L)', :'alumna', :'alumno'),
+  'nadie se adueña de una cuenta por la API (y así poder resetearla)');
+select pruebas.cuenta(format(
+  'update cuentas_de_clase set creada_por = %L returning 1', :'alumno'), 0,
+  'ni cambiando quién la creó');
+
+set request.jwt.claim.sub = :'ajeno';
+select pruebas.cuenta('select * from cuentas_de_clase', 0, 'otro docente no ve las cuentas ajenas');
+
+-- ------------------------------------------------------------------
 -- Sin iniciar sesión (la clave publishable sola)
 -- ------------------------------------------------------------------
 

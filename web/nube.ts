@@ -31,6 +31,12 @@ export interface ConfigNube {
    * agrega Microsoft el día que se registre, sin recompilar.
    */
   proveedores: Proveedor[];
+  /**
+   * Si se ofrece entrar con usuario y contraseña de clase. Necesita la Edge
+   * Function `cuentas-de-clase` desplegada y el proveedor Email activo en
+   * Supabase: por eso se prende acá y no está siempre.
+   */
+  cuentasDeClase: boolean;
 }
 
 /** `undefined` = todavía no se intentó; `null` = no hay nube configurada. */
@@ -75,6 +81,7 @@ export async function leerConfig(): Promise<ConfigNube | null> {
       url: datos.url.replace(/\/+(rest\/v1\/?)?$/, ""),
       publishableKey: datos.publishableKey,
       proveedores: pedidos,
+      cuentasDeClase: (datos as { cuentasDeClase?: unknown }).cuentasDeClase === true,
     };
     return config;
   } catch {

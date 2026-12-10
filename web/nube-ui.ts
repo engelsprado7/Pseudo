@@ -15,6 +15,7 @@ import { notificar } from "./avisos.ts";
 import { conExtension, descargar } from "./archivos.ts";
 import { abrirEditorDeEjercicio, type EjercicioAEditar } from "./editor-ejercicio.ts";
 import { crearPanelDeClase } from "./clase.ts";
+import { iniciarCuentasUI, type ControlesCuentas } from "./cuentas-ui.ts";
 import type { EventoActividad } from "../src/actividad.ts";
 import type { ReglasDeActividad } from "./vigilancia.ts";
 import { claseDeApertura, comoAbrir } from "../src/apertura.ts";
@@ -182,6 +183,8 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
   let dejarDeEscuchar: (() => void) | null = null;
   /** Ejercicios publicados en la sala actual, para titular el progreso. */
   let listaEjercicios: Publicacion[] = [];
+  /** Se arma más abajo, cuando ya se leyó la configuración. */
+  let controlesCuentas: ControlesCuentas | null = null;
 
   /**
    * Responde a una acción de la sala.
@@ -212,6 +215,7 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
     sinSesion.hidden = dentro;
     conSesion.hidden = !dentro;
     elUsuario.textContent = usuario === null ? "" : `Sesión de ${usuario.nombre}.`;
+    controlesCuentas?.refrescar();
   }
 
   function pintarSalas(): void {
@@ -219,6 +223,7 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
     // —resolver, Verificar, Entregar— y estaba a dos clics detrás de un modal.
     // Solo aparece cuando hay a quién entregarle.
     btnEntregar.hidden = usuario === null || salaActual === null;
+    controlesCuentas?.refrescar();
 
     selector.textContent = "";
     if (salas.length === 0) {
@@ -794,6 +799,7 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
     ["#btn-cerrar-sala", "cerrar"],
     ["#btn-cerrar-ejercicio", "cerrar"],
     ["#btn-crear-ejercicio", "mas"],
+    ["#btn-cuentas-alumnos", "salas"],
         ["#btn-gestionar-sala", "salas"],
     ["#btn-salir-sesion", "salir"],
   ] as const) {
@@ -829,6 +835,24 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
   const botonMicrosoft = document.querySelector<HTMLButtonElement>("#btn-entrar-microsoft")!;
   botonGoogle.hidden = !(config?.proveedores.includes("google") ?? false);
   botonMicrosoft.hidden = !(config?.proveedores.includes("azure") ?? false);
+
+  controlesCuentas = iniciarCuentasUI(
+    {
+      salaDocente() {
+        // El rol sale del contexto, como en todo lo demás de la sala.
+        const sala = salas.find((s) => s.id === salaActual);
+        return sala !== undefined && contexto().soyDocente ? { id: sala.id, nombre: sala.nombre } : null;
+      },
+      soyDocente: () => salas.some((s) => s.rol === "docente"),
+      usuario: () => usuario,
+      alAgregarALaSala: () => {
+        void refrescarMiembros();
+        void panelClase.refrescar();
+      },
+    },
+    config?.cuentasDeClase ?? false,
+  );
+  controlesCuentas.refrescar();
 
   botonGoogle.addEventListener("click", () => void entrar("google"));
   botonMicrosoft.addEventListener("click", () => void entrar("azure"));
