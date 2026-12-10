@@ -15,6 +15,9 @@ import { notificar } from "./avisos.ts";
 import { conExtension, descargar } from "./archivos.ts";
 import { abrirEditorDeEjercicio, type EjercicioAEditar } from "./editor-ejercicio.ts";
 import { crearPanelDeClase } from "./clase.ts";
+import { iniciarCuentasUI, type ControlesCuentas } from "./cuentas-ui.ts";
+import type { EventoActividad } from "../src/actividad.ts";
+import type { ReglasDeActividad } from "./vigilancia.ts";
 import { claseDeApertura, comoAbrir } from "../src/apertura.ts";
 import {
   agruparPorAlumno,
@@ -49,6 +52,8 @@ import {
   publicarBorrador,
   publicarEjercicio,
   registrarProgreso,
+  registrarActividad,
+  bloquearPegado,
   quitarMiembro,
   verEntregas,
   traerEjercicio,
@@ -116,10 +121,18 @@ export interface ControlesNube {
     total: number,
     fallados: string[],
   ): void;
+  /** Qué se registra y qué se bloquea, según la sala y mi rol en ella. */
+  reglasDeActividad(): ReglasDeActividad;
+  /** Manda un evento del editor sobre un ejercicio de la sala. */
+  registrarActividad(idEjercicio: string, evento: EventoActividad): void;
 }
 
 /** Sin nube, todo lo que el editor pida no hace nada. */
-const SIN_CONTROLES: ControlesNube = { registrarResultado: () => {} };
+const SIN_CONTROLES: ControlesNube = {
+  registrarResultado: () => {},
+  reglasDeActividad: () => ({ registrar: false, bloquearPegado: false }),
+  registrarActividad: () => {},
+};
 
 type ItemFeed = Publicacion & { tipo: "ejercicio" | "programa" | "personal" };
 
@@ -170,6 +183,8 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
   let dejarDeEscuchar: (() => void) | null = null;
   /** Ejercicios publicados en la sala actual, para titular el progreso. */
   let listaEjercicios: Publicacion[] = [];
+  /** Se arma más abajo, cuando ya se leyó la configuración. */
+  let controlesCuentas: ControlesCuentas | null = null;
 
   /**
    * Responde a una acción de la sala.
@@ -200,6 +215,7 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
     sinSesion.hidden = dentro;
     conSesion.hidden = !dentro;
     elUsuario.textContent = usuario === null ? "" : `Sesión de ${usuario.nombre}.`;
+    controlesCuentas?.refrescar();
   }
 
   function pintarSalas(): void {
@@ -207,6 +223,7 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
     // —resolver, Verificar, Entregar— y estaba a dos clics detrás de un modal.
     // Solo aparece cuando hay a quién entregarle.
     btnEntregar.hidden = usuario === null || salaActual === null;
+    controlesCuentas?.refrescar();
 
     selector.textContent = "";
     if (salas.length === 0) {
@@ -375,6 +392,36 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
       titulo.textContent = grupo.titulo;
       seccion.appendChild(titulo);
 
+      // Lo que rige al resolver se dice arriba de los ejercicios, a la vista
+      // de los dos: el docente lo decide ahí mismo y el alumno sabe a qué
+      // atenerse antes de abrir uno.
+      if (grupo.tipo === "ejercicio" && salaActual !== null) {
+        const sala = salas.find((x) => x.id === salaActual);
+        const bloqueado = sala?.bloquearPegado ?? true;
+        const nota = document.createElement("p");
+        nota.className = "entregas-quien";
+        if (contexto().soyDocente) {
+          nota.textContent = bloqueado
+            ? "Al resolverlos, los alumnos no pueden pegar texto de afuera. Su actividad queda en la planilla de la clase."
+            : "Los alumnos pueden pegar texto. Lo que peguen queda registrado en la planilla de la clase.";
+          nota.appendChild(
+            accion(
+              bloqueado ? "Permitir pegar" : "Bloquear pegar",
+              bloqueado
+                ? "Dejar que peguen código (se sigue registrando)"
+                : "Que no puedan pegar texto de afuera al resolver",
+              () => void cambiarBloqueo(!bloqueado),
+              bloqueado ? "publicar" : "bajar",
+            ),
+          );
+        } else {
+          nota.textContent = bloqueado
+            ? "Al resolverlos no se puede pegar texto de afuera, y tu docente ve un registro de la actividad del editor."
+            : "Al resolverlos, tu docente ve un registro de la actividad del editor.";
+        }
+        seccion.appendChild(nota);
+      }
+
       // Quién ve las entregas es lo primero que hay que saber al mirarlas, así
       // que se dice en el encabezado y no escondido en una configuración.
       if (grupo.tipo === "programa") {
@@ -526,6 +573,21 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
     await recargarSalas();
   }
 
+  async function cambiarBloqueo(bloquear: boolean): Promise<void> {
+    if (salaActual === null) return;
+    const r = await bloquearPegado(salaActual, bloquear);
+    if (!r.ok) {
+      avisar(r.mensaje, "error");
+      return;
+    }
+    avisar(
+      bloquear
+        ? "Desde ahora no se puede pegar en los ejercicios de la sala."
+        : "Desde ahora se puede pegar en los ejercicios de la sala (queda registrado).",
+    );
+    await recargarSalas();
+  }
+
   async function refrescarMiembros(): Promise<void> {
     if (salaActual === null) {
       panelMiembros.hidden = true;
@@ -579,10 +641,14 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
       localStorage.removeItem(CLAVE_SALA);
     } else {
       localStorage.setItem(CLAVE_SALA, id);
-      dejarDeEscuchar = await escucharSala(id, () => {
-        void refrescarFeed();
-        void panelClase.refrescar();
-      });
+      dejarDeEscuchar = await escucharSala(
+        id,
+        () => {
+          void refrescarFeed();
+          void panelClase.refrescar();
+        },
+        () => void panelClase.refrescar(),
+      );
     }
     pintarSalas();
     await refrescarFeed();
@@ -733,6 +799,7 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
     ["#btn-cerrar-sala", "cerrar"],
     ["#btn-cerrar-ejercicio", "cerrar"],
     ["#btn-crear-ejercicio", "mas"],
+    ["#btn-cuentas-alumnos", "salas"],
         ["#btn-gestionar-sala", "salas"],
     ["#btn-salir-sesion", "salir"],
   ] as const) {
@@ -768,6 +835,24 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
   const botonMicrosoft = document.querySelector<HTMLButtonElement>("#btn-entrar-microsoft")!;
   botonGoogle.hidden = !(config?.proveedores.includes("google") ?? false);
   botonMicrosoft.hidden = !(config?.proveedores.includes("azure") ?? false);
+
+  controlesCuentas = iniciarCuentasUI(
+    {
+      salaDocente() {
+        // El rol sale del contexto, como en todo lo demás de la sala.
+        const sala = salas.find((s) => s.id === salaActual);
+        return sala !== undefined && contexto().soyDocente ? { id: sala.id, nombre: sala.nombre } : null;
+      },
+      soyDocente: () => salas.some((s) => s.rol === "docente"),
+      usuario: () => usuario,
+      alAgregarALaSala: () => {
+        void refrescarMiembros();
+        void panelClase.refrescar();
+      },
+    },
+    config?.cuentasDeClase ?? false,
+  );
+  controlesCuentas.refrescar();
 
   botonGoogle.addEventListener("click", () => void entrar("google"));
   botonMicrosoft.addEventListener("click", () => void entrar("azure"));
@@ -912,6 +997,21 @@ export async function iniciarNubeUI(enlace: Enlace): Promise<ControlesNube> {
       // la corrección. Si falla la red, el alumno igual ve su resultado.
       if (salaActual === null) return;
       void registrarProgreso(salaActual, idEjercicio, aprobados, total, fallados);
+    },
+
+    reglasDeActividad() {
+      // Solo un alumno: el docente probando su propio ejercicio no tiene a
+      // quién rendirle cuentas, y bloquearle el pegado le estorbaría al armarlo.
+      const sala = salas.find((s) => s.id === salaActual);
+      if (usuario === null || sala === undefined || sala.rol !== "alumno") {
+        return { registrar: false, bloquearPegado: false };
+      }
+      return { registrar: true, bloquearPegado: sala.bloquearPegado };
+    },
+
+    registrarActividad(idEjercicio, evento) {
+      if (salaActual === null) return;
+      void registrarActividad(salaActual, idEjercicio, evento);
     },
   };
 }

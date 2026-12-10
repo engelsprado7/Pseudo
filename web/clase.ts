@@ -13,10 +13,19 @@
 import { armarPlanilla, resumenDeEjercicio, type Planilla } from "../src/planilla.ts";
 import { icono } from "./iconos.ts";
 import {
+  listarActividad,
   listarMiembros,
   listarProgreso,
   type Publicacion,
 } from "./salas.ts";
+import {
+  agruparActividad,
+  claveCelda,
+  describirEvento,
+  evaluarActividad,
+  type EventoActividad,
+  type Evaluacion,
+} from "../src/actividad.ts";
 
 export interface PanelDeClase {
   /** Vuelve a pedir los datos y redibuja, si el panel está en uso. */
@@ -45,6 +54,8 @@ export function crearPanelDeClase(): PanelDeClase {
   let sala: string | null = null;
   let ejercicios: Publicacion[] = [];
   let insignia: HTMLElement | null = null;
+  /** Eventos por alumno y ejercicio (`claveCelda`). */
+  let actividad = new Map<string, EventoActividad[]>();
 
   /** El número en el botón: enterarse sin abrir nada. */
   function marcarInsignia(cuantos: number): void {
@@ -83,9 +94,18 @@ export function crearPanelDeClase(): PanelDeClase {
       return;
     }
 
+    // Se evalúa una vez por celda y se reusa para el resumen y las marcas.
+    const evaluaciones = new Map<string, Evaluacion>();
+    for (const [clave, eventos] of actividad) evaluaciones.set(clave, evaluarActividad(eventos));
+    const alumnosARevisar = new Set(
+      [...evaluaciones.entries()].filter(([, ev]) => ev.nivel !== "normal").map(([clave]) => clave.split("|")[0]),
+    );
+
     const partes: string[] = [];
     if (planilla.necesitanAyuda > 0) partes.push(`${planilla.necesitanAyuda} necesitan ayuda`);
     if (planilla.sinEmpezar > 0) partes.push(`${planilla.sinEmpezar} sin empezar`);
+    const aRevisar = planilla.filas.filter((f) => alumnosARevisar.has(f.id)).length;
+    if (aRevisar > 0) partes.push(`${aRevisar} con actividad para revisar`);
     resumen.textContent = partes.join(" · ") || "toda la clase al día";
 
     const tabla = document.createElement("table");
@@ -123,7 +143,7 @@ export function crearPanelDeClase(): PanelDeClase {
       tdNombre.textContent = fila.nombre;
       tr.appendChild(tdNombre);
 
-      for (const celda of fila.celdas) {
+      for (const [i, celda] of fila.celdas.entries()) {
         const td = document.createElement("td");
         td.className = "pl-celda";
         const marca = document.createElement("span");
@@ -148,18 +168,102 @@ export function crearPanelDeClase(): PanelDeClase {
         }
 
         td.appendChild(marca);
+
+        const ejercicio = planilla.ejercicios[i]!;
+        const clave = claveCelda(fila.id, ejercicio.id);
+        const ev = evaluaciones.get(clave);
+        if (ev !== undefined && ev.nivel !== "normal") {
+          const alerta = document.createElement("button");
+          alerta.type = "button";
+          alerta.className = `pl-alerta ${ev.nivel}`;
+          alerta.textContent = ev.nivel === "alto" ? "!!" : "!";
+          alerta.title = ev.motivos.join("\n");
+          alerta.setAttribute("aria-label", `Ver la actividad de ${fila.nombre} en ${ejercicio.titulo}`);
+          alerta.addEventListener("click", () =>
+            mostrarDetalle(fila.nombre, ejercicio.titulo, actividad.get(clave) ?? [], ev),
+          );
+          td.appendChild(alerta);
+        }
         tr.appendChild(td);
       }
       tbody.appendChild(tr);
     }
     tabla.appendChild(tbody);
     cuerpo.appendChild(tabla);
+
+    const detalle = document.createElement("div");
+    detalle.id = "clase-detalle";
+    detalle.hidden = true;
+    cuerpo.appendChild(detalle);
+  }
+
+  /**
+   * La línea de tiempo de un alumno en un ejercicio.
+   *
+   * Con lo que entró de golpe a la vista: muchas veces alcanza con leerlo para
+   * saber si es el estilo de ese alumno o algo que nunca vio en clase.
+   */
+  function mostrarDetalle(
+    alumno: string,
+    ejercicio: string,
+    eventos: EventoActividad[],
+    ev: Evaluacion,
+  ): void {
+    const caja = cuerpo.querySelector<HTMLElement>("#clase-detalle");
+    if (caja === null) return;
+    caja.textContent = "";
+    caja.hidden = false;
+
+    const titulo = document.createElement("h4");
+    titulo.textContent = `${alumno} · ${ejercicio}`;
+    caja.appendChild(titulo);
+
+    const motivos = document.createElement("ul");
+    for (const m of ev.motivos) {
+      const li = document.createElement("li");
+      li.textContent = m;
+      motivos.appendChild(li);
+    }
+    caja.appendChild(motivos);
+
+    const linea = document.createElement("ul");
+    for (const e of eventos) {
+      const li = document.createElement("li");
+      const hora = document.createElement("span");
+      hora.className = "hora";
+      hora.textContent = new Date(e.momento).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+      li.append(hora, document.createTextNode(describirEvento(e)));
+      if (e.muestra !== undefined && e.muestra !== "") {
+        const ver = document.createElement("details");
+        const resumen = document.createElement("summary");
+        resumen.textContent = "ver el texto";
+        const pre = document.createElement("pre");
+        pre.textContent = e.muestra;
+        ver.append(resumen, pre);
+        li.appendChild(ver);
+      }
+      linea.appendChild(li);
+    }
+    caja.appendChild(linea);
+
+    const nota = document.createElement("p");
+    nota.className = "nota";
+    nota.textContent =
+      "Son señales medidas en el navegador del alumno, no una prueba: lo que confirma es preguntarle cómo lo resolvió y pedirle que explique su código.";
+    caja.appendChild(nota);
+    caja.scrollIntoView({ block: "nearest" });
   }
 
   async function refrescar(): Promise<void> {
     if (sala === null) return;
-    const [miembros, progreso] = await Promise.all([listarMiembros(sala), listarProgreso(sala)]);
+    const [miembros, progreso, eventos] = await Promise.all([
+      listarMiembros(sala),
+      listarProgreso(sala),
+      listarActividad(sala),
+    ]);
     if (!miembros.ok || !progreso.ok) return;
+    // Sin la tabla (migración sin aplicar) la planilla sigue andando sin marcas.
+    actividad = eventos.ok ? agruparActividad(eventos.dato) : new Map();
 
     const planilla = armarPlanilla(
       miembros.dato,

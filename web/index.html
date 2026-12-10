@@ -750,6 +750,36 @@
   }
   #sala-pie:has(#sala-usuario:empty) { display: none; }
 
+  /* --- Cuentas de clase --- */
+  #form-cuenta-clase { max-width: 340px; margin: 22px auto 0; padding-top: 18px; border-top: 1px solid var(--borde); text-align: left; }
+  #form-cuenta-clase .vacio { margin: 0 0 10px; font-size: 13px; text-align: center; }
+  .error-cuenta { color: var(--err); font-size: 13px; margin: 4px 0 0; }
+  #dialogo-cuentas {
+    width: min(560px, 94vw); max-height: 88vh; padding: 0; border: none; border-radius: 14px;
+    background: var(--panel); color: var(--texto); font-family: var(--sans);
+    box-shadow: 0 18px 48px rgb(0 0 0 / .22);
+  }
+  #dialogo-cuentas[open] { display: flex; flex-direction: column; }
+  #dialogo-cuentas::backdrop { background: rgb(0 0 0 / .38); }
+  #dialogo-cuentas h2 { font-size: 15px; font-weight: 600; margin: 0; }
+  #dialogo-cuentas h3 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--tenue); margin: 18px 0 8px; }
+  #cuentas-cuerpo { padding: 14px 20px 20px; overflow: auto; }
+  #cuentas-cuerpo > .vacio:first-child { margin-top: 0; }
+  .cuentas-etiqueta { display: block; font-size: 12px; color: var(--tenue); margin: 8px 0 4px; }
+  #cuentas-nombres {
+    width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 8px 10px;
+    border: 1px solid var(--borde); border-radius: 7px; background: var(--panel); color: var(--texto); resize: vertical;
+  }
+  .cuentas-check { display: flex; gap: 6px; align-items: center; font-size: 13px; margin: 8px 0 10px; }
+  #cuentas-tabla { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 10px; }
+  #cuentas-tabla td, #cuentas-tabla th { padding: 5px 6px; text-align: left; border-bottom: 1px solid var(--borde); }
+  #cuentas-tabla th { font-weight: 500; color: var(--tenue); font-size: 12px; }
+  #cuentas-tabla td.dato, .cuenta-fila .dato { font-family: var(--mono); }
+  .cuenta-fila { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--borde); font-size: 13px; }
+  .cuenta-fila .cuenta-nombre { flex: 1; min-width: 0; }
+  .cuenta-fila .dato { color: var(--tenue); font-size: 12px; }
+  .cuenta-fila .nueva { font-family: var(--mono); color: var(--ok); font-size: 12px; }
+
   /* Aviso dentro del diálogo: la consola del editor queda tapada por el modal,
      así que una acción hecha desde acá tiene que responder acá. */
   #sala-nota {
@@ -1100,6 +1130,22 @@
   .pl-marca.fallado  { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); }
   .pl-marca.sin-empezar { color: var(--tenue); }
   .pl-intentos { font-size: 10px; opacity: .75; }
+  /* Señales de actividad: un botón chico al lado de la marca. Ámbar y rojo, y
+     nunca la palabra "trampa": es una señal para preguntar, no un veredicto. */
+  .pl-alerta {
+    margin-left: 4px; padding: 0 5px; border-radius: 9px; font-size: 11px;
+    border: 1px solid currentColor; background: transparent; cursor: pointer; line-height: 16px;
+  }
+  .pl-alerta.revisar { color: var(--aviso); }
+  .pl-alerta.alto { color: var(--err); font-weight: 600; }
+  #clase-detalle { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--borde); border-radius: 8px; font-size: 13px; }
+  #clase-detalle h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; }
+  #clase-detalle ul { margin: 6px 0; padding-left: 18px; }
+  #clase-detalle li { margin: 3px 0; }
+  #clase-detalle .hora { color: var(--tenue); font-variant-numeric: tabular-nums; margin-right: 6px; }
+  #clase-detalle pre { max-height: 180px; overflow: auto; font-size: 12px; background: var(--fondo); padding: 6px 8px; border-radius: 6px; white-space: pre-wrap; }
+  #clase-detalle .nota { color: var(--tenue); font-size: 12px; }
+  #enunciado .aviso-actividad { color: var(--tenue); font-size: 12px; border-left: 2px solid var(--aviso); padding-left: 8px; }
   /* Quien más atención pide queda marcado en el margen, para encontrarlo sin
      leer toda la tabla. */
   tr.pl-atencion .pl-nombre { box-shadow: inset 3px 0 0 var(--err); padding-left: 11px; }
@@ -1386,6 +1432,17 @@
       <button type="button" id="btn-entrar-google">Entrar con Google</button>
       <button type="button" id="btn-entrar-microsoft">Entrar con Microsoft</button>
     </div>
+    <form id="form-cuenta-clase" hidden autocomplete="off">
+      <p class="vacio">¿Tu docente te dio un usuario y una contraseña?</p>
+      <div class="sala-fila">
+        <input id="clase-usuario" placeholder="Usuario (por ejemplo: ana.gomez)" autocapitalize="none" spellcheck="false" autocomplete="username">
+      </div>
+      <div class="sala-fila">
+        <input id="clase-contrasena" type="password" placeholder="Contraseña" autocomplete="current-password">
+        <button type="submit" id="btn-entrar-usuario" class="primario">Entrar</button>
+      </div>
+      <p id="clase-error" class="error-cuenta" hidden></p>
+    </form>
   </div>
 
   <div id="sala-con-sesion" hidden>
@@ -1409,6 +1466,7 @@
 
     <div class="sala-botones">
       <button type="button" id="btn-crear-ejercicio" class="primario">Crear ejercicio</button>
+      <button type="button" id="btn-cuentas-alumnos" hidden title="Usuario y contraseña para alumnos que no pueden entrar con Google">Cuentas de alumnos</button>
     </div>
 
     <p id="sala-nota" class="vacio" hidden></p>
@@ -1444,6 +1502,31 @@
     </div>
   </div>
   <div id="diagrama-cuerpo"></div>
+</dialog>
+
+<dialog id="dialogo-cuentas">
+  <div id="sala-cabecera">
+    <h2>Cuentas de alumnos</h2>
+    <button type="button" id="btn-cerrar-cuentas" class="sutil" title="Cerrar">✕</button>
+  </div>
+  <div id="cuentas-cuerpo">
+    <p class="vacio">Un usuario y una contraseña para quien no puede entrar con Google. La cuenta es del alumno: sirve para entrar a cualquier sala con su código.</p>
+    <label for="cuentas-nombres" class="cuentas-etiqueta">Nombres, uno por línea</label>
+    <textarea id="cuentas-nombres" rows="6" placeholder="Ana Gómez&#10;Juan Pérez&#10;…"></textarea>
+    <label class="cuentas-check"><input type="checkbox" id="cuentas-agregar" checked> <span id="cuentas-agregar-texto">Agregarlos también a esta sala</span></label>
+    <div class="sala-botones">
+      <button type="button" id="btn-crear-cuentas" class="primario">Crear cuentas</button>
+    </div>
+    <p id="cuentas-aviso" class="vacio" hidden></p>
+    <div id="cuentas-resultado" hidden>
+      <h3>Recién creadas</h3>
+      <p class="vacio">Las contraseñas se ven solo ahora: imprimí las tarjetas antes de cerrar. Si alguien la pierde, le das una nueva desde la lista de abajo.</p>
+      <table id="cuentas-tabla"></table>
+      <div class="sala-botones"><button type="button" id="btn-imprimir-cuentas">Imprimir tarjetas</button></div>
+    </div>
+    <h3>Cuentas que creaste</h3>
+    <div id="cuentas-lista"></div>
+  </div>
 </dialog>
 
 <dialog id="dialogo-ejercicio">

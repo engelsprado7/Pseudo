@@ -145,6 +145,89 @@ select pruebas.cuenta('select * from programas', 0,
   'abrir las entregas no las abre fuera de la sala');
 
 -- ------------------------------------------------------------------
+-- Registro de actividad y bloqueo de pegado
+-- ------------------------------------------------------------------
+
+set request.jwt.claim.sub = :'docente';
+insert into ejercicios (id, sala, autor, titulo, contenido)
+values ('privado', null, :'docente', 'Borrador', 'Sin publicar.');
+select pruebas.cuenta('select * from salas where bloquear_pegado', 1,
+  'una sala nueva bloquea el pegado');
+
+set request.jwt.claim.sub = :'alumna';
+insert into actividad (sala, ejercicio, alumno, tipo, detalle)
+values (:'sala', 'ej1', :'alumna', 'pegado-bloqueado', '{"caracteres": 300}');
+select pruebas.cuenta('select * from actividad', 1, 'la alumna ve lo que se registró de ella');
+select pruebas.falla(format(
+  'insert into actividad (sala, ejercicio, alumno, tipo) values (%L, ''ej1'', %L, ''salida'')',
+  :'sala', :'alumno'),
+  'nadie registra actividad a nombre de otro');
+select pruebas.falla(format(
+  'insert into actividad (sala, ejercicio, alumno, tipo) values (%L, ''privado'', %L, ''salida'')',
+  :'sala', :'alumna'),
+  'solo se registra sobre ejercicios de la sala');
+select pruebas.falla(format(
+  'insert into actividad (sala, ejercicio, alumno, tipo) values (%L, ''ej1'', %L, ''inventado'')',
+  :'sala', :'alumna'),
+  'solo se registran los tipos conocidos');
+select pruebas.falla(format(
+  'insert into actividad (sala, ejercicio, alumno, tipo, detalle) values (%L, ''ej1'', %L, ''pegado'', %L)',
+  :'sala', :'alumna', json_build_object('muestra', repeat(md5(random()::text), 1000))),
+  'un detalle enorme se rechaza');
+select pruebas.cuenta('update actividad set tipo = ''salida'' returning 1', 0,
+  'la alumna no puede reescribir lo registrado');
+select pruebas.cuenta('delete from actividad returning 1', 0,
+  'la alumna no puede borrar lo registrado');
+select pruebas.falla(format('select cambiar_bloqueo_pegado(%L, false)', :'sala'),
+  'un alumno no puede desbloquear el pegado');
+select pruebas.cuenta(format(
+  'update salas set bloquear_pegado = false where id = %L returning 1', :'sala'), 0,
+  'ni editando la sala directo');
+
+set request.jwt.claim.sub = :'alumno';
+select pruebas.cuenta('select * from actividad', 0, 'un alumno no ve la actividad de otra');
+
+set request.jwt.claim.sub = :'ajeno';
+select pruebas.cuenta('select * from actividad', 0, 'quien no es de la sala no ve la actividad');
+select pruebas.falla(format(
+  'insert into actividad (sala, ejercicio, alumno, tipo) values (%L, ''ej1'', %L, ''salida'')',
+  :'sala', :'ajeno'),
+  'quien no es de la sala no registra actividad en ella');
+
+set request.jwt.claim.sub = :'docente';
+select pruebas.cuenta('select * from actividad', 1, 'el docente ve la actividad de la clase');
+select cambiar_bloqueo_pegado(:'sala', false);
+select pruebas.cuenta('select * from salas where not bloquear_pegado', 1,
+  'el docente puede permitir pegar');
+select pruebas.cuenta('delete from actividad returning 1', 1, 'el docente puede limpiar el registro');
+
+-- ------------------------------------------------------------------
+-- Cuentas de clase
+-- ------------------------------------------------------------------
+
+-- Las escribe la Edge Function con la clave secreta, que se saltea RLS: acá,
+-- el dueño de la base.
+reset role;
+insert into cuentas_de_clase (id, usuario, creada_por)
+values (:'alumno', 'alumno.prueba', :'docente');
+set role authenticated;
+
+set request.jwt.claim.sub = :'docente';
+select pruebas.cuenta('select * from cuentas_de_clase', 1, 'el docente ve las cuentas que creó');
+
+set request.jwt.claim.sub = :'alumno';
+select pruebas.cuenta('select * from cuentas_de_clase', 0, 'un alumno no ve la lista de cuentas');
+select pruebas.falla(format(
+  'insert into cuentas_de_clase (id, usuario, creada_por) values (%L, ''otro'', %L)', :'alumna', :'alumno'),
+  'nadie se adueña de una cuenta por la API (y así poder resetearla)');
+select pruebas.cuenta(format(
+  'update cuentas_de_clase set creada_por = %L returning 1', :'alumno'), 0,
+  'ni cambiando quién la creó');
+
+set request.jwt.claim.sub = :'ajeno';
+select pruebas.cuenta('select * from cuentas_de_clase', 0, 'otro docente no ve las cuentas ajenas');
+
+-- ------------------------------------------------------------------
 -- Sin iniciar sesión (la clave publishable sola)
 -- ------------------------------------------------------------------
 
@@ -154,6 +237,7 @@ set role anon;
 select pruebas.cuenta('select * from perfiles', 0, 'sin sesión no se ven perfiles');
 select pruebas.cuenta('select * from salas', 0, 'sin sesión no se ven salas');
 select pruebas.cuenta('select * from programas', 0, 'sin sesión no se ven entregas');
+select pruebas.cuenta('select * from actividad', 0, 'sin sesión no se ve la actividad');
 select pruebas.falla('select crear_sala(''x'')', 'sin sesión no se crean salas');
 select pruebas.falla(format('select unirse_a_sala(%L)', :'codigo'),
   'sin sesión no se entra a una sala');

@@ -43,6 +43,8 @@ import { tokenizar } from "../src/lexer.ts";
 import { parsear } from "../src/parser.ts";
 import { diagramasDe } from "../src/diagrama.ts";
 import { contenidoAlAbrir, seGuardaElAvance } from "../src/apertura.ts";
+import { crearVigilancia, SIN_REGLAS, type ReglasDeActividad } from "./vigilancia.ts";
+import { notificar } from "./avisos.ts";
 
 /** Punto de partida de un programa en blanco. El cursor va en la línea de adentro. */
 const ESQUELETO = "Inicio\n    \nFin\n";
@@ -489,6 +491,26 @@ function resaltarLineaPaso(linea: number | null): void {
   vista.dispatch({ effects: efectos });
 }
 
+/**
+ * Las reglas de actividad valen solo con un ejercicio de la sala abierto para
+ * resolverlo: practicar en un borrador, corregir la entrega de otro o escribir
+ * código suelto no se registra ni se bloquea. Si soy alumno o docente lo sabe
+ * la nube.
+ */
+function reglasDeActividad(): ReglasDeActividad {
+  return idEjercicioRemoto === null ? SIN_REGLAS : controlesNube.reglasDeActividad();
+}
+
+const vigilancia = crearVigilancia({
+  reglas: reglasDeActividad,
+  registrar(evento) {
+    if (idEjercicioRemoto !== null) controlesNube.registrarActividad(idEjercicioRemoto, evento);
+  },
+  avisar(mensaje) {
+    notificar(mensaje, "error");
+  },
+});
+
 const vista = new EditorView({
   parent: contenedor,
   state: EditorState.create({
@@ -510,6 +532,7 @@ const vista = new EditorView({
       lenguajeSeudocodigo(),
       lintGutter(),
       revisor,
+      vigilancia.extension,
       campoLineaPaso,
       keymap.of([
         { key: "Shift-Alt-f", run: comandoFormatear },
@@ -961,6 +984,24 @@ function mostrarEnunciado(ejercicio: Ejercicio): void {
   panelEnunciado.appendChild(nota);
 }
 
+/**
+ * Le dice al alumno, debajo de la consigna, qué se registra.
+ *
+ * Avisarlo es parte del diseño, no un detalle legal: la mayor parte del efecto
+ * es que sepa que el atajo deja huella. Un registro escondido solo sirve para
+ * pescar; uno a la vista, para que no haga falta.
+ */
+function avisarReglasDeActividad(): void {
+  const reglas = reglasDeActividad();
+  if (!reglas.registrar) return;
+  const aviso = document.createElement("p");
+  aviso.className = "aviso-actividad";
+  aviso.textContent = reglas.bloquearPegado
+    ? "En este ejercicio no se puede pegar texto de afuera ni abrir archivos. Tu docente ve un registro de la actividad del editor (código que aparece de golpe, salidas de la página)."
+    : "Tu docente ve un registro de la actividad del editor: lo que se pega, código que aparece de golpe y salidas de la página.";
+  panelEnunciado.appendChild(aviso);
+}
+
 /** Con un ejercicio abierto, qué pestaña del panel inferior se está mirando. */
 let pestanaPanel: "enunciado" | "problemas" = "enunciado";
 
@@ -1064,7 +1105,11 @@ function verificar(): void {
 
 /** Id del ejercicio de la sala que está abierto, para poder reportar el progreso. */
 let idEjercicioRemoto: string | null = null;
-let controlesNube: ControlesNube = { registrarResultado: () => {} };
+let controlesNube: ControlesNube = {
+  registrarResultado: () => {},
+  reglasDeActividad: () => SIN_REGLAS,
+  registrarActividad: () => {},
+};
 
 /** Resultado de la última verificación, mientras el código no cambie. */
 let ultimaVerificacion: ResultadoEjercicio | null = null;
@@ -1309,6 +1354,8 @@ function reemplazarContenido(texto: string): void {
 }
 
 function adoptarArchivo(archivo: ArchivoAbierto): void {
+  // Abrir un archivo con el ejercicio abierto es otra forma de pegar.
+  if (!vigilancia.permitirArchivo(archivo.contenido)) return;
   nombreArchivo = archivo.nombre;
   manejadorArchivo = archivo.manejador;
   reemplazarContenido(archivo.contenido);
@@ -1666,6 +1713,7 @@ void iniciarNubeUI({
     ejercicioActual = leido.ejercicio;
     btnVerificar.hidden = leido.ejercicio.casos.length === 0;
     mostrarEnunciado(leido.ejercicio);
+    avisarReglasDeActividad();
     ajustarPanelInferior();
     consola.textContent = "";
     // El mensaje se deduce de lo que realmente quedó en el editor, no de una

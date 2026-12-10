@@ -765,6 +765,74 @@ Qué funciona hoy:
   lee el enunciado en el panel, y cada caso se reporta con su diferencia
   concreta.
 
+### Uso de IA en los ejercicios de la sala
+
+Después de una clase con mucho código traído de una IA, el editor tiene dos
+defensas. Valen **solo para un alumno con un ejercicio de su sala abierto**: el
+docente, los borradores, el código suelto y los ejercicios locales no cambian.
+
+- **Pegar está bloqueado** (lo decide el docente en la sala, sobre los
+  ejercicios asignados; viene activado). Tampoco se puede soltar texto
+  arrastrado ni abrir un archivo encima del ejercicio. Copiar y pegar *dentro*
+  del editor sigue andando: el editor guarda su propio portapapeles, y lo que
+  se copia de un ejercicio no sale al del sistema —otra ventana recibe un aviso,
+  no el código—.
+- **Se registra la actividad**, una fila por evento en la tabla `actividad`:
+  lo que se pegó o se intentó pegar, bloques que aparecen de una vez (más de 40
+  caracteres sin contar espacios), tecleo más rápido que una persona (más de 80
+  en 10 s) y salidas de la página de más de 15 s. En la planilla de la clase,
+  la celda del alumno lleva una marca `!` (revisar) o `!!` (alto); al tocarla se
+  ve la línea de tiempo, con el texto que entró de golpe.
+
+Los umbrales y los niveles están en `src/actividad.ts`, probados en Node. El
+alumno ve el aviso debajo de la consigna: la mayor parte del efecto es que sepa
+que el atajo deja huella.
+
+**Qué no es**: una prueba. Todo se mide en el navegador del alumno, así que se
+puede esquivar (copiar a mano desde el celular, no mandar los eventos). Las
+marcas dicen a quién preguntarle cómo lo resolvió; lo que confirma es esa
+conversación, o pedirle que explique o modifique su código en clase.
+
+La migración `supabase/migrations/20261210000000_actividad.sql` tiene que estar
+aplicada para que el registro funcione. Sin ella el editor sigue andando: el
+pegado se bloquea igual (es el valor por defecto) y la planilla sale sin marcas.
+
+### Cuentas de clase (usuario y contraseña)
+
+Entrar con Google en clase costaba: muchos alumnos no recuerdan la contraseña
+de su Gmail y el ida y vuelta se come el arranque. Como alternativa, el docente
+genera **usuario y contraseña** para cada alumno desde la sala (botón «Cuentas
+de alumnos»): pega la lista de nombres, imprime las tarjetas y las reparte.
+
+- Usuario `nombre.apellido` (`ana.gomez`, `ana.gomez2` si se repite) y
+  contraseña de palabra y cifras (`tigre-482`), para que la recuerde un chico.
+- **La cuenta es del alumno, no de la sala**: entra a cualquier sala con el
+  código, como con Google. Crearla desde una sala solo la agrega ahí de atajo.
+- Crear cuentas lo puede hacer cualquier docente de alguna sala. Resetear la
+  contraseña, **solo quien creó la cuenta**: cualquiera puede crear una sala y
+  ser su "docente", así que bastar con eso dejaría a un alumno cambiarle la
+  contraseña a otro.
+- Las contraseñas se ven una sola vez, al crearlas o resetearlas.
+- Una sesión de cuenta de clase se cierra sola tras 30 minutos sin uso, también
+  al volver a abrir la página: en el laboratorio la máquina es de todos.
+
+Por dentro: Supabase identifica a cada usuario por un correo, así que se usa
+`<usuario>@alumnos.pseudo.invalid` (un dominio reservado que nunca existe). Los
+usuarios los crea la Edge Function `supabase/functions/cuentas-de-clase`, porque
+crear usuarios ajenos pide la clave secreta; sus reglas están en
+`supabase/functions/_shared/cuentas.ts` y se prueban en Node con un Supabase de
+mentira (`test/cuentas.test.ts`).
+
+Para activarlo en un proyecto:
+
+1. Aplicar `supabase/migrations/20261211000000_cuentas_de_clase.sql`.
+2. En Supabase, Authentication → Sign In / Providers: el proveedor **Email**
+   activo (no hace falta confirmar correos: las cuentas se crean confirmadas).
+3. Desplegar la función, sin la verificación de JWT de la plataforma (el token
+   se valida adentro):
+   `supabase functions deploy cuentas-de-clase --no-verify-jwt`
+4. `"cuentasDeClase": true` en `nube.json` (ya está en el de este repo).
+
 ### Abrir y guardar
 
 Hay dos mecanismos, y cuál se usa depende del navegador:
