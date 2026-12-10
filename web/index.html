@@ -1100,6 +1100,22 @@
   .pl-marca.fallado  { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); }
   .pl-marca.sin-empezar { color: var(--tenue); }
   .pl-intentos { font-size: 10px; opacity: .75; }
+  /* Señales de actividad: un botón chico al lado de la marca. Ámbar y rojo, y
+     nunca la palabra "trampa": es una señal para preguntar, no un veredicto. */
+  .pl-alerta {
+    margin-left: 4px; padding: 0 5px; border-radius: 9px; font-size: 11px;
+    border: 1px solid currentColor; background: transparent; cursor: pointer; line-height: 16px;
+  }
+  .pl-alerta.revisar { color: var(--aviso); }
+  .pl-alerta.alto { color: var(--err); font-weight: 600; }
+  #clase-detalle { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--borde); border-radius: 8px; font-size: 13px; }
+  #clase-detalle h4 { margin: 0 0 6px; font-size: 13px; font-weight: 500; }
+  #clase-detalle ul { margin: 6px 0; padding-left: 18px; }
+  #clase-detalle li { margin: 3px 0; }
+  #clase-detalle .hora { color: var(--tenue); font-variant-numeric: tabular-nums; margin-right: 6px; }
+  #clase-detalle pre { max-height: 180px; overflow: auto; font-size: 12px; background: var(--fondo); padding: 6px 8px; border-radius: 6px; white-space: pre-wrap; }
+  #clase-detalle .nota { color: var(--tenue); font-size: 12px; }
+  #enunciado .aviso-actividad { color: var(--tenue); font-size: 12px; border-left: 2px solid var(--aviso); padding-left: 8px; }
   /* Quien más atención pide queda marcado en el margen, para encontrarlo sin
      leer toda la tabla. */
   tr.pl-atencion .pl-nombre { box-shadow: inset 3px 0 0 var(--err); padding-left: 11px; }

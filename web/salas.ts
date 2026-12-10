@@ -11,6 +11,7 @@
  */
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { cliente } from "./nube.ts";
+import type { EventoActividad, FilaActividad } from "../src/actividad.ts";
 
 export type Resultado<T> = { ok: true; dato: T } | { ok: false; mensaje: string };
 
@@ -21,6 +22,8 @@ export interface Sala {
   rol: "docente" | "alumno";
   /** Si los alumnos ven las entregas de sus compañeros. */
   entregasVisibles: boolean;
+  /** Si en los ejercicios de la sala el alumno no puede pegar texto de afuera. */
+  bloquearPegado: boolean;
 }
 
 export interface Publicacion {
@@ -68,7 +71,10 @@ export async function misSalas(): Promise<Resultado<Sala[]>> {
 
   const { data, error } = await c
     .from("miembros")
-    .select("rol, salas ( id, codigo, nombre, entregas_visibles )")
+    // `*` y no la lista de columnas: si la migración de actividad todavía no
+    // se aplicó, pedir `bloquear_pegado` por nombre haría fallar la consulta
+    // entera y nadie vería sus salas. Así, sin la columna, se asume bloqueado.
+    .select("rol, salas ( * )")
     .eq("usuario", sesion.user.id);
 
   if (error !== null) return { ok: false, mensaje: explicarError(error.message) };
@@ -81,11 +87,19 @@ export async function misSalas(): Promise<Resultado<Sala[]>> {
       codigo: string;
       nombre: string;
       entregas_visibles: boolean;
+      bloquear_pegado?: boolean;
     } | null;
   }>) {
     if (fila.salas === null) continue;
-    const { entregas_visibles, ...datos } = fila.salas;
-    salas.push({ ...datos, rol: fila.rol, entregasVisibles: entregas_visibles });
+    const { id, codigo, nombre, entregas_visibles, bloquear_pegado } = fila.salas;
+    salas.push({
+      id,
+      codigo,
+      nombre,
+      rol: fila.rol,
+      entregasVisibles: entregas_visibles,
+      bloquearPegado: bloquear_pegado ?? true,
+    });
   }
   return { ok: true, dato: salas };
 }
@@ -100,7 +114,7 @@ export async function crearSala(nombre: string): Promise<Resultado<Sala>> {
   const fila = data as { id: string; codigo: string };
   return {
     ok: true,
-    dato: { id: fila.id, codigo: fila.codigo, nombre, rol: "docente", entregasVisibles: false },
+    dato: { id: fila.id, codigo: fila.codigo, nombre, rol: "docente", entregasVisibles: false, bloquearPegado: true },
   };
 }
 
@@ -191,6 +205,58 @@ export async function verEntregas(sala: string, visibles: boolean): Promise<Resu
   const { error } = await c.rpc("ver_entregas", { p_sala: sala, p_visibles: visibles });
   if (error !== null) return { ok: false, mensaje: explicarError(error.message) };
   return { ok: true, dato: null };
+}
+
+/** Solo el docente decide si en la sala se puede pegar. */
+export async function bloquearPegado(sala: string, bloquear: boolean): Promise<Resultado<null>> {
+  const c = await cliente();
+  if (c === null) return { ok: false, mensaje: SIN_NUBE };
+
+  const { error } = await c.rpc("cambiar_bloqueo_pegado", { p_sala: sala, p_bloquear: bloquear });
+  if (error !== null) return { ok: false, mensaje: explicarError(error.message) };
+  return { ok: true, dato: null };
+}
+
+// ------------------------------------------------------------------
+// Registro de actividad
+// ------------------------------------------------------------------
+
+/**
+ * Manda un evento del editor. Silencioso, como el progreso: si falla la red,
+ * el alumno sigue trabajando y el evento se pierde.
+ */
+export async function registrarActividad(
+  sala: string,
+  ejercicio: string,
+  evento: EventoActividad,
+): Promise<void> {
+  const c = await cliente();
+  if (c === null) return;
+  const { data: sesion } = await c.auth.getUser();
+  if (sesion.user === null) return;
+  const { tipo, momento: _momento, ...detalle } = evento;
+  await c.from("actividad").insert({
+    sala,
+    ejercicio,
+    alumno: sesion.user.id,
+    tipo,
+    detalle,
+  });
+}
+
+export async function listarActividad(sala: string): Promise<Resultado<FilaActividad[]>> {
+  const c = await cliente();
+  if (c === null) return { ok: false, mensaje: SIN_NUBE };
+
+  const { data, error } = await c
+    .from("actividad")
+    .select("ejercicio, alumno, tipo, detalle, momento")
+    .eq("sala", sala)
+    .order("momento", { ascending: true })
+    .limit(5000);
+
+  if (error !== null) return { ok: false, mensaje: explicarError(error.message) };
+  return { ok: true, dato: data as unknown as FilaActividad[] };
 }
 
 // ------------------------------------------------------------------
@@ -603,6 +669,7 @@ export async function traerPrograma(id: string): Promise<Resultado<EntregaAbiert
 export async function escucharSala(
   sala: string,
   alCambiar: () => void,
+  alRegistrarActividad: () => void = () => {},
 ): Promise<(() => void) | null> {
   const c = await cliente();
   if (c === null) return null;
@@ -625,6 +692,13 @@ export async function escucharSala(
       "postgres_changes",
       { event: "*", schema: "public", table: "progreso", filter: `sala=eq.${sala}` },
       alCambiar,
+    )
+    // Aparte: la actividad solo le interesa a la planilla del docente, y
+    // rehacer el feed entero por cada evento sería pedir datos de balde.
+    .on(
+      "postgres_changes",
+      { event: "INSERT", schema: "public", table: "actividad", filter: `sala=eq.${sala}` },
+      alRegistrarActividad,
     );
 
   canal.subscribe();
